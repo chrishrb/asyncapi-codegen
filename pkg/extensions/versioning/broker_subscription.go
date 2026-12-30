@@ -92,8 +92,8 @@ func (bs *brokerSubscription) launchListener(ctx context.Context) {
 				if bs.parent.defaultVersion != nil {
 					version = *bs.parent.defaultVersion
 				} else {
-					ctx = context.WithValue(ctx, extensions.ContextKeyIsBrokerMessage, msg)
-					bs.parent.logger.Error(ctx, "no version in the message and no default version")
+					msgCtx := context.WithValue(ctx, extensions.ContextKeyIsBrokerMessage, msg)
+					bs.parent.logger.Error(msgCtx, "no version in the message and no default version")
 					msg.Done()
 					continue
 				}
@@ -108,11 +108,11 @@ func (bs *brokerSubscription) launchListener(ctx context.Context) {
 				bs.versionsMutex.Unlock()
 
 				// Set context
-				ctx = context.WithValue(ctx, extensions.ContextKeyIsBrokerMessage, msg)
-				ctx = context.WithValue(ctx, extensions.ContextKeyIsVersion, version)
+				msgCtx := context.WithValue(ctx, extensions.ContextKeyIsBrokerMessage, msg)
+				msgCtx = context.WithValue(msgCtx, extensions.ContextKeyIsVersion, version)
 
 				// Log the error
-				bs.parent.logger.Error(ctx, fmt.Sprintf("version %q is not registered", version))
+				bs.parent.logger.Error(msgCtx, fmt.Sprintf("version %q is not registered", version))
 				msg.Done()
 				continue
 			}

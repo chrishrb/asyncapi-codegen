@@ -29,10 +29,20 @@ func (fakeAcknowledgment) AckMessage()        {}
 func (fakeAcknowledgment) NakMessage()        {}
 func (f fakeAcknowledgment) MessageFinished() { close(f.finished) }
 
+type fakeLogger struct {
+	extensions.DummyLogger
+	versions chan any
+}
+
+func (l fakeLogger) Error(ctx context.Context, _ string, _ ...extensions.LogInfo) {
+	l.versions <- ctx.Value(extensions.ContextKeyIsVersion)
+}
+
 func TestDroppedMessagesDoNotBlockTheNextOnes(t *testing.T) {
 	broker := &fakeBroker{messages: make(chan extensions.AcknowledgeableBrokerMessage)}
+	logger := fakeLogger{versions: make(chan any, 2)}
 	ctx := context.WithValue(context.Background(), extensions.ContextKeyIsVersion, "1.0.0")
-	sub, err := NewWrapper(broker).Subscribe(ctx, "orders")
+	sub, err := NewWrapper(broker, WithLogger(logger)).Subscribe(ctx, "orders")
 	require.NoError(t, err)
 
 	send := func(headers map[string][]byte) <-chan struct{} {
@@ -49,7 +59,9 @@ func TestDroppedMessagesDoNotBlockTheNextOnes(t *testing.T) {
 	}
 
 	requireFinished(send(map[string][]byte{DefaultVersionHeaderKey: []byte("2.0.0")}))
+	require.Equal(t, "2.0.0", <-logger.versions)
 	requireFinished(send(map[string][]byte{}))
+	require.Equal(t, "1.0.0", <-logger.versions, "context of the previous message is still used")
 
 	send(map[string][]byte{DefaultVersionHeaderKey: []byte("1.0.0")})
 	select {
