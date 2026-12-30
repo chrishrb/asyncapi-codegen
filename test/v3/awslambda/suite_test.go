@@ -89,6 +89,9 @@ func (suite *Suite) TestPublishFromReception() {
 			suite.Equal("request", ctx.Value(ctxKey{}))
 			_, hasDeadline := ctx.Deadline()
 			suite.True(hasDeadline)
+			record, ok := awslambda.SQSMessageFromContext(ctx)
+			suite.True(ok)
+			suite.Equal(`{"id":"1"}`, record.MessageId)
 
 			invoice := NewInvoiceMessageFromInvoicesChannel()
 			invoice.Payload.OrderId = msg.Payload.Id

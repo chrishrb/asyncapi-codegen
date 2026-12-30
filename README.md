@@ -324,6 +324,17 @@ Message headers are sent and received as message attributes with SQS and SNS. On
 EventBridge events, the detail type is the channel address, unless `WithDetailType` or a
 `detail-type` header is set.
 
+Callbacks, middlewares, error handlers and loggers can get the original message from their
+context, with `SQSMessageFromContext` or `SNSMessageFromContext` depending on the trigger:
+
+```golang
+if record, ok := awslambda.SQSMessageFromContext(ctx); ok {
+  id := record.MessageId
+  receiveCount := record.Attributes["ApproximateReceiveCount"]
+  sentAt := record.Attributes["SentTimestamp"] // Milliseconds since the epoch
+}
+```
+
 #### Limitations
 
 * The code must be generated with a version of `asyncapi-codegen` that supports AWS Lambda: with code from an older version, every message fails when the Lambda times out.

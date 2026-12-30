@@ -13,6 +13,25 @@ import (
 	"github.com/lerenn/asyncapi-codegen/pkg/extensions"
 )
 
+type (
+	sqsMessageKey struct{}
+	snsMessageKey struct{}
+)
+
+// SQSMessageFromContext returns the SQS message being processed, as received by
+// HandleSQS: its body still has the SNS or EventBridge envelope.
+func SQSMessageFromContext(ctx context.Context) (events.SQSMessage, bool) {
+	msg, ok := ctx.Value(sqsMessageKey{}).(events.SQSMessage)
+	return msg, ok
+}
+
+// SNSMessageFromContext returns the SNS message being processed, as received by
+// HandleSNS. It is not set for SNS messages received through SQS.
+func SNSMessageFromContext(ctx context.Context) (events.SNSEntity, bool) {
+	msg, ok := ctx.Value(snsMessageKey{}).(events.SNSEntity)
+	return msg, ok
+}
+
 // HandleSQS is a Lambda handler that transmits the messages of an SQS event to
 // their subscriptions and reports the ones that failed.
 //
@@ -24,7 +43,8 @@ func (c *Controller) HandleSQS(ctx context.Context, event events.SQSEvent) (even
 
 	response := events.SQSEventResponse{BatchItemFailures: []events.SQSBatchItemFailure{}}
 	for i, record := range event.Records {
-		err := c.process(ctx, msgCtx, record.EventSourceARN, c.brokerMessageFromSQS(record))
+		recordCtx := context.WithValue(msgCtx, sqsMessageKey{}, record)
+		err := c.process(ctx, recordCtx, record.EventSourceARN, c.brokerMessageFromSQS(record))
 		if err == nil {
 			continue
 		}
@@ -55,7 +75,8 @@ func (c *Controller) HandleSNS(ctx context.Context, event events.SNSEvent) error
 
 	var errs []error
 	for _, record := range event.Records {
-		if err := c.process(ctx, msgCtx, record.SNS.TopicArn, c.brokerMessageFromSNS(record.SNS)); err != nil {
+		recordCtx := context.WithValue(msgCtx, snsMessageKey{}, record.SNS)
+		if err := c.process(ctx, recordCtx, record.SNS.TopicArn, c.brokerMessageFromSNS(record.SNS)); err != nil {
 			errs = append(errs, fmt.Errorf("message %q: %w", record.SNS.MessageID, err))
 		}
 	}
@@ -97,7 +118,7 @@ func (c *Controller) process(ctx, msgCtx context.Context, arn string, bm extensi
 	}
 
 	if err != nil {
-		c.logger.Error(ctx, fmt.Sprintf("message from %q failed: %s", arn, err.Error()),
+		c.logger.Error(msgCtx, fmt.Sprintf("message from %q failed: %s", arn, err.Error()),
 			extensions.LogInfo{Key: "channel", Value: channel})
 	}
 	return err

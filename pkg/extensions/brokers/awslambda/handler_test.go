@@ -337,6 +337,77 @@ func TestHandleSNSFromEventBridge(t *testing.T) {
 	})
 }
 
+type fakeLogger struct {
+	extensions.DummyLogger
+	contexts chan context.Context
+}
+
+func (l fakeLogger) Error(ctx context.Context, _ string, _ ...extensions.LogInfo) {
+	l.contexts <- ctx
+}
+
+func TestSQSMessageFromContext(t *testing.T) {
+	event := sqsEvent(queueARN, snsEnvelope, "b")
+	event.Records[0].Attributes = map[string]string{"ApproximateReceiveCount": "2"}
+
+	logger := fakeLogger{contexts: make(chan context.Context, 1)}
+	c := newController(t, WithLogger(logger))
+	contexts := make(chan context.Context, len(event.Records))
+	received := consume(t, c, "orders", func(msg *extensions.AcknowledgeableBrokerMessage) {
+		contexts <- msg.Context()
+		nakPayload("b")(msg)
+	})
+
+	_, err := c.HandleSQS(testContext(t), event)
+	require.NoError(t, err)
+	assert.Equal(t, `{"id":"1"}`, string((<-received).Payload))
+
+	for _, record := range event.Records {
+		ctx := <-contexts
+		msg, ok := SQSMessageFromContext(ctx)
+		assert.True(t, ok)
+		assert.Equal(t, record, msg)
+
+		_, ok = SNSMessageFromContext(ctx)
+		assert.False(t, ok)
+	}
+
+	failed, ok := SQSMessageFromContext(<-logger.contexts)
+	assert.True(t, ok)
+	assert.Equal(t, event.Records[1], failed)
+
+	_, ok = SQSMessageFromContext(context.Background())
+	assert.False(t, ok)
+}
+
+func TestSNSMessageFromContext(t *testing.T) {
+	event := events.SNSEvent{Records: []events.SNSEventRecord{
+		{SNS: events.SNSEntity{MessageID: "1", TopicArn: topicARN, Message: "a", Subject: "first"}},
+		{SNS: events.SNSEntity{MessageID: "2", TopicArn: topicARN, Message: "b"}},
+	}}
+
+	c := newController(t)
+	contexts := make(chan context.Context, len(event.Records))
+	consume(t, c, "orders", func(msg *extensions.AcknowledgeableBrokerMessage) {
+		contexts <- msg.Context()
+		msg.Ack()
+	})
+
+	require.NoError(t, c.HandleSNS(testContext(t), event))
+	for _, record := range event.Records {
+		ctx := <-contexts
+		msg, ok := SNSMessageFromContext(ctx)
+		assert.True(t, ok)
+		assert.Equal(t, record.SNS, msg)
+
+		_, ok = SQSMessageFromContext(ctx)
+		assert.False(t, ok)
+	}
+
+	_, ok := SNSMessageFromContext(context.Background())
+	assert.False(t, ok)
+}
+
 func TestChannelMapping(t *testing.T) {
 	c := newController(t, WithChannelMapping(map[string]string{
 		"orders": "by-name",

@@ -29,25 +29,28 @@ func (fakeAcknowledgment) AckMessage()        {}
 func (fakeAcknowledgment) NakMessage()        {}
 func (f fakeAcknowledgment) MessageFinished() { close(f.finished) }
 
+type ctxKey struct{}
+
 type fakeLogger struct {
 	extensions.DummyLogger
-	versions chan any
+	contexts chan context.Context
 }
 
 func (l fakeLogger) Error(ctx context.Context, _ string, _ ...extensions.LogInfo) {
-	l.versions <- ctx.Value(extensions.ContextKeyIsVersion)
+	l.contexts <- ctx
 }
 
 func TestDroppedMessagesDoNotBlockTheNextOnes(t *testing.T) {
 	broker := &fakeBroker{messages: make(chan extensions.AcknowledgeableBrokerMessage)}
-	logger := fakeLogger{versions: make(chan any, 2)}
+	logger := fakeLogger{contexts: make(chan context.Context, 2)}
 	ctx := context.WithValue(context.Background(), extensions.ContextKeyIsVersion, "1.0.0")
 	sub, err := NewWrapper(broker, WithLogger(logger)).Subscribe(ctx, "orders")
 	require.NoError(t, err)
 
-	send := func(headers map[string][]byte) <-chan struct{} {
+	send := func(id string, headers map[string][]byte) <-chan struct{} {
 		ack := fakeAcknowledgment{finished: make(chan struct{})}
-		broker.messages <- extensions.NewAcknowledgeableBrokerMessage(extensions.BrokerMessage{Headers: headers}, ack)
+		msg := extensions.NewAcknowledgeableBrokerMessage(extensions.BrokerMessage{Headers: headers}, ack)
+		broker.messages <- msg.WithContext(context.WithValue(context.Background(), ctxKey{}, id))
 		return ack.finished
 	}
 	requireFinished := func(finished <-chan struct{}) {
@@ -58,12 +61,20 @@ func TestDroppedMessagesDoNotBlockTheNextOnes(t *testing.T) {
 		}
 	}
 
-	requireFinished(send(map[string][]byte{DefaultVersionHeaderKey: []byte("2.0.0")}))
-	require.Equal(t, "2.0.0", <-logger.versions)
-	requireFinished(send(map[string][]byte{}))
-	require.Equal(t, "1.0.0", <-logger.versions, "context of the previous message is still used")
+	requireLogged := func(id string, version any) {
+		logCtx := <-logger.contexts
+		require.Equal(t, id, logCtx.Value(ctxKey{}))
+		require.Equal(t, version, logCtx.Value(extensions.ContextKeyIsVersion))
+		require.Equal(t, "orders", logCtx.Value(extensions.ContextKeyIsChannel))
+		require.Equal(t, "reception", logCtx.Value(extensions.ContextKeyIsDirection))
+	}
 
-	send(map[string][]byte{DefaultVersionHeaderKey: []byte("1.0.0")})
+	requireFinished(send("a", map[string][]byte{DefaultVersionHeaderKey: []byte("2.0.0")}))
+	requireLogged("a", "2.0.0")
+	requireFinished(send("b", map[string][]byte{}))
+	requireLogged("b", nil)
+
+	send("c", map[string][]byte{DefaultVersionHeaderKey: []byte("1.0.0")})
 	select {
 	case <-sub.MessagesChannel():
 	case <-time.After(5 * time.Second):

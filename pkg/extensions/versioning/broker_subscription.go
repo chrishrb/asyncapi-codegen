@@ -85,7 +85,7 @@ func (bs *brokerSubscription) dispatch(ctx context.Context, msg extensions.Ackno
 	version := string(msg.Headers[bs.parent.versionHeaderKey])
 	if version == "" {
 		if bs.parent.defaultVersion == nil {
-			bs.drop(ctx, msg, "no version in the message and no default version")
+			bs.drop(bs.messageContext(ctx, msg), msg, "no version in the message and no default version")
 			return
 		}
 		version = *bs.parent.defaultVersion
@@ -95,16 +95,32 @@ func (bs *brokerSubscription) dispatch(ctx context.Context, msg extensions.Ackno
 	vc, exists := bs.versionsChannels[version]
 	bs.versionsMutex.Unlock()
 	if !exists {
-		ctx = context.WithValue(ctx, extensions.ContextKeyIsVersion, version)
-		bs.drop(ctx, msg, fmt.Sprintf("version %q is not registered", version))
+		msgCtx := context.WithValue(bs.messageContext(ctx, msg), extensions.ContextKeyIsVersion, version)
+		bs.drop(msgCtx, msg, fmt.Sprintf("version %q is not registered", version))
 		return
 	}
 
 	vc.subscription.TransmitReceivedMessage(msg)
 }
 
+// messageContext does not keep the version of the subscription context: it is the
+// one of the first subscriber, not the one of the message.
+func (bs *brokerSubscription) messageContext(
+	subscriptionCtx context.Context,
+	msg extensions.AcknowledgeableBrokerMessage,
+) context.Context {
+	ctx := msg.Context()
+	for _, key := range []extensions.ContextKey{
+		extensions.ContextKeyIsProvider,
+		extensions.ContextKeyIsChannel,
+		extensions.ContextKeyIsDirection,
+	} {
+		ctx = context.WithValue(ctx, key, subscriptionCtx.Value(key))
+	}
+	return context.WithValue(ctx, extensions.ContextKeyIsBrokerMessage, msg)
+}
+
 func (bs *brokerSubscription) drop(ctx context.Context, msg extensions.AcknowledgeableBrokerMessage, reason string) {
-	ctx = context.WithValue(ctx, extensions.ContextKeyIsBrokerMessage, msg)
 	bs.parent.logger.Error(ctx, reason)
 	msg.Done()
 }
