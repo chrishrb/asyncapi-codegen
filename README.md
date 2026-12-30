@@ -43,7 +43,7 @@ to the application/user. Just plug your application to your favorite message bro
 * Brokers:
   * Kafka
   * NATS / NATS JetStream
-  * AWS Lambda (invoked by SQS or SNS)
+  * AWS Lambda (invoked by SQS or SNS, publishing to SQS, SNS or EventBridge)
   * Custom
 * Formats:
   * JSON
@@ -272,14 +272,26 @@ The `awslambda` controller connects the generated code to Lambda functions that 
 * SQS, with `HandleSQS`, including messages that SNS or EventBridge sent to the queue
 * SNS, with `HandleSNS`
 
-Here is an example of a user that receives the messages of the `orders-created` channel
-from an SQS queue of the same name:
+It can also publish to SQS, SNS and EventBridge.
+
+Here is an example of an application that publishes on the `orders-created` channel
+through EventBridge, and a user that receives the messages from an SQS queue:
 
 ```golang
 import (
   "github.com/aws/aws-lambda-go/lambda"
+  "github.com/aws/aws-sdk-go-v2/config"
+  "github.com/aws/aws-sdk-go-v2/service/eventbridge"
   "github.com/lerenn/asyncapi-codegen/pkg/extensions/brokers/awslambda"
 )
+
+// Application
+cfg, _ := config.LoadDefaultConfig(ctx)
+broker, _ := awslambda.NewController(
+  awslambda.WithPublisher(awslambda.EventBridge(eventbridge.NewFromConfig(cfg), "my-bus", "my.orders-service")),
+)
+ctrl, _ := NewAppController(broker)
+_ = ctrl.SendAsPublishOrderCreatedOperation(ctx, msg)
 
 // User, in the main function of the Lambda
 broker, _ := awslambda.NewController()
@@ -288,8 +300,12 @@ _ = ctrl.SubscribeToPublishOrderCreatedOperation(ctx, handleOrderCreated)
 lambda.Start(broker.HandleSQS)
 ```
 
-This requires `ReportBatchItemFailures` to be enabled on the event source mapping of the
-Lambda.
+This requires the following on AWS:
+
+* A rule on the event bus that targets the queue, with a pattern such as
+  `{"source": ["my.orders-service"], "detail-type": ["orders-created"]}`, and a queue
+  policy that allows EventBridge to send messages to the queue.
+* `ReportBatchItemFailures` enabled on the event source mapping of the Lambda.
 
 > **Warning**: `HandleSQS` reports the messages that failed so that only these are
 > retried. If `ReportBatchItemFailures` is not enabled, AWS ignores this report and
@@ -298,19 +314,23 @@ Lambda.
 Here are the options that you can use with the AWS Lambda controller:
 
 * `WithChannelMapping`: map queues and topics, by ARN or by name, to channel addresses. By default, the name of the queue or topic is the channel address. When SNS or EventBridge sends to a queue, the queue is the one that counts.
+* `WithPublisher`: specify where messages are published, with `EventBridge(client, bus, source)`, `SNSTopic(client, topicARN)` or `SQSQueue(client, queueURL)`. If not specified, publishing returns an error.
+* `WithChannelPublisher`: same as `WithPublisher`, but for one channel address only.
 * `WithDeadlineMargin`: specify how long before the deadline of the Lambda the context of the callbacks expires, in order to have time to report the failures. The default value is `500ms`.
 * `WithoutEnvelopeUnwrapping`: keep the SNS and EventBridge envelopes of the messages received from SQS. By default, the payload is the SNS message or the EventBridge detail.
 * `WithLogger`: specify the logger that will be used by the controller. If not specified, a silent logger is used that won't log anything.
 
-Message headers are received from the message attributes of SQS and SNS.
+Message headers are sent and received as message attributes with SQS and SNS. On
+EventBridge events, the detail type is the channel address, unless `WithDetailType` or a
+`detail-type` header is set.
 
 #### Limitations
 
 * The code must be generated with a version of `asyncapi-codegen` that supports AWS Lambda: with code from an older version, every message fails when the Lambda times out.
 * Callbacks should stop when their context expires, and should be idempotent as AWS can deliver a message more than once.
 * Waiting for a reply (`RequestTo...`, `WaitFor...`) is not supported in a Lambda.
-* Publishing is not supported yet.
-* When receiving from FIFO queues, processing stops at the first failure in order to preserve the order.
+* EventBridge only accepts JSON objects as payload, and has no headers: except for `detail-type` and `source`, publishing a message with headers returns an error. This includes correlation IDs set in headers and the header added by the [versioning](#versioning) wrapper.
+* Publishing to FIFO queues and topics is not supported. Receiving from FIFO queues is supported: processing stops at the first failure in order to preserve the order.
 
 ### Custom broker
 

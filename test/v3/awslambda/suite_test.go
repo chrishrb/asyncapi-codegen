@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/aws/aws-lambda-go/events"
+	"github.com/aws/aws-sdk-go-v2/service/eventbridge"
 	"github.com/lerenn/asyncapi-codegen/pkg/extensions"
 	"github.com/lerenn/asyncapi-codegen/pkg/extensions/brokers/awslambda"
 	"github.com/stretchr/testify/suite"
@@ -16,15 +17,27 @@ import (
 
 type ctxKey struct{}
 
+type fakeEventBridge struct {
+	inputs []*eventbridge.PutEventsInput
+}
+
+func (f *fakeEventBridge) PutEvents(
+	_ context.Context, input *eventbridge.PutEventsInput, _ ...func(*eventbridge.Options),
+) (*eventbridge.PutEventsOutput, error) {
+	f.inputs = append(f.inputs, input)
+	return &eventbridge.PutEventsOutput{}, nil
+}
+
 func TestSuite(t *testing.T) {
 	suite.Run(t, new(Suite))
 }
 
 type Suite struct {
 	suite.Suite
-	broker *awslambda.Controller
-	app    *AppController
-	ctx    context.Context //nolint:containedctx
+	eventBridge *fakeEventBridge
+	broker      *awslambda.Controller
+	app         *AppController
+	ctx         context.Context //nolint:containedctx
 }
 
 func (suite *Suite) SetupTest() {
@@ -34,7 +47,9 @@ func (suite *Suite) SetupTest() {
 func (suite *Suite) setup(options ...ControllerOption) {
 	var err error
 
-	suite.broker, err = awslambda.NewController()
+	suite.eventBridge = &fakeEventBridge{}
+	suite.broker, err = awslambda.NewController(
+		awslambda.WithPublisher(awslambda.EventBridge(suite.eventBridge, "my-bus", "my.service")))
 	suite.Require().NoError(err)
 
 	suite.app, err = NewAppController(suite.broker, options...)
@@ -66,6 +81,26 @@ func (suite *Suite) handle(queue string, bodies ...string) []string {
 		failed = append(failed, failure.ItemIdentifier)
 	}
 	return failed
+}
+
+func (suite *Suite) TestPublishFromReception() {
+	err := suite.app.SubscribeToReceiveOrderOperation(suite.ctx,
+		func(ctx context.Context, msg OrderMessageFromOrdersChannel) error {
+			suite.Equal("request", ctx.Value(ctxKey{}))
+			_, hasDeadline := ctx.Deadline()
+			suite.True(hasDeadline)
+
+			invoice := NewInvoiceMessageFromInvoicesChannel()
+			invoice.Payload.OrderId = msg.Payload.Id
+			return suite.app.SendAsSendInvoiceOperation(ctx, invoice)
+		})
+	suite.Require().NoError(err)
+
+	suite.Empty(suite.handle("orders", `{"id":"1"}`))
+	suite.Require().Len(suite.eventBridge.inputs, 1)
+	entry := suite.eventBridge.inputs[0].Entries[0]
+	suite.Equal("invoices", *entry.DetailType)
+	suite.JSONEq(`{"orderId":"1"}`, *entry.Detail)
 }
 
 func (suite *Suite) TestCallbackError() {

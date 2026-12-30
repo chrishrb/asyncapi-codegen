@@ -1,5 +1,5 @@
 // Package awslambda connects generated controllers to AWS Lambda functions that
-// are invoked by SQS or SNS.
+// are invoked by SQS or SNS, and publishes to SQS, SNS and EventBridge.
 package awslambda
 
 import (
@@ -42,22 +42,26 @@ type Controller struct {
 	deadlineMargin  time.Duration
 	unwrapEnvelopes bool
 
+	publisher         Publisher
+	channelPublishers map[string]Publisher
+
 	subscriptions      map[string]extensions.BrokerChannelSubscription
 	subscriptionsMutex sync.RWMutex
 }
 
 // ControllerOption is a function that can be used to configure an AWS Lambda controller
-// Examples: WithChannelMapping(), WithLogger().
+// Examples: WithPublisher(), WithChannelMapping().
 type ControllerOption func(controller *Controller) error
 
 // NewController creates a new AWS Lambda controller.
 func NewController(options ...ControllerOption) (*Controller, error) {
 	controller := &Controller{
-		logger:          extensions.DummyLogger{},
-		channelMapping:  make(map[string]string),
-		deadlineMargin:  DefaultDeadlineMargin,
-		unwrapEnvelopes: true,
-		subscriptions:   make(map[string]extensions.BrokerChannelSubscription),
+		logger:            extensions.DummyLogger{},
+		channelMapping:    make(map[string]string),
+		deadlineMargin:    DefaultDeadlineMargin,
+		unwrapEnvelopes:   true,
+		channelPublishers: make(map[string]Publisher),
+		subscriptions:     make(map[string]extensions.BrokerChannelSubscription),
 	}
 
 	for _, option := range options {
@@ -108,9 +112,39 @@ func WithoutEnvelopeUnwrapping() ControllerOption {
 	}
 }
 
-// Publish is not supported yet.
-func (c *Controller) Publish(_ context.Context, channel string, _ extensions.BrokerMessage) error {
-	return fmt.Errorf("%w: %q", ErrNoPublisher, channel)
+// WithPublisher set the publisher used for every channel that has no specific one.
+func WithPublisher(publisher Publisher) ControllerOption {
+	return func(controller *Controller) error {
+		if err := validatePublisher(publisher); err != nil {
+			return err
+		}
+		controller.publisher = publisher
+		return nil
+	}
+}
+
+// WithChannelPublisher set the publisher used for a channel address.
+func WithChannelPublisher(channel string, publisher Publisher) ControllerOption {
+	return func(controller *Controller) error {
+		if err := validatePublisher(publisher); err != nil {
+			return fmt.Errorf("channel %q: %w", channel, err)
+		}
+		controller.channelPublishers[channel] = publisher
+		return nil
+	}
+}
+
+// Publish a message to the broker.
+func (c *Controller) Publish(ctx context.Context, channel string, bm extensions.BrokerMessage) error {
+	publisher, exists := c.channelPublishers[channel]
+	if !exists {
+		publisher = c.publisher
+	}
+	if publisher == nil {
+		return fmt.Errorf("%w: %q", ErrNoPublisher, channel)
+	}
+
+	return publisher.Publish(ctx, channel, bm)
 }
 
 // Subscribe to messages from the broker.
