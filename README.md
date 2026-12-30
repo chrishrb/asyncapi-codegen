@@ -270,7 +270,7 @@ The `awslambda` controller connects the generated code to Lambda functions that 
 [aws-lambda-go](https://github.com/aws/aws-lambda-go). It supports the following triggers:
 
 * SQS, with `HandleSQS`, including messages that SNS or EventBridge sent to the queue
-* SNS, with `HandleSNS`
+* SNS, with `HandleSNS`, including messages that EventBridge sent to the topic
 
 It can also publish to SQS, SNS and EventBridge.
 
@@ -317,7 +317,7 @@ Here are the options that you can use with the AWS Lambda controller:
 * `WithPublisher`: specify where messages are published, with `EventBridge(client, bus, source)`, `SNSTopic(client, topicARN)` or `SQSQueue(client, queueURL)`. If not specified, publishing returns an error.
 * `WithChannelPublisher`: same as `WithPublisher`, but for one channel address only.
 * `WithDeadlineMargin`: specify how long before the deadline of the Lambda the context of the callbacks expires, in order to have time to report the failures. The default value is `500ms`.
-* `WithoutEnvelopeUnwrapping`: keep the SNS and EventBridge envelopes of the messages received from SQS. By default, the payload is the SNS message or the EventBridge detail.
+* `WithoutEnvelopeUnwrapping`: keep the SNS envelopes of the messages received from SQS, and the EventBridge envelopes of the messages received from SQS or SNS. By default, the payload is the SNS message or the EventBridge detail.
 * `WithLogger`: specify the logger that will be used by the controller. If not specified, a silent logger is used that won't log anything.
 
 Message headers are sent and received as message attributes with SQS and SNS. On

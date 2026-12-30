@@ -55,7 +55,7 @@ func (c *Controller) HandleSNS(ctx context.Context, event events.SNSEvent) error
 
 	var errs []error
 	for _, record := range event.Records {
-		if err := c.process(ctx, msgCtx, record.SNS.TopicArn, brokerMessageFromSNS(record.SNS)); err != nil {
+		if err := c.process(ctx, msgCtx, record.SNS.TopicArn, c.brokerMessageFromSNS(record.SNS)); err != nil {
 			errs = append(errs, fmt.Errorf("message %q: %w", record.SNS.MessageID, err))
 		}
 	}

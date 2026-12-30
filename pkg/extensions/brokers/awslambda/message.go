@@ -28,24 +28,29 @@ func (c *Controller) brokerMessageFromSQS(record events.SQSMessage) extensions.B
 		}
 	}
 
-	if c.unwrapEnvelopes && !unwrapSNS(&bm) {
+	if c.unwrapEnvelopes {
+		unwrapSNS(&bm)
 		unwrapEventBridge(&bm)
 	}
 
 	return bm
 }
 
-func brokerMessageFromSNS(entity events.SNSEntity) extensions.BrokerMessage {
+func (c *Controller) brokerMessageFromSNS(entity events.SNSEntity) extensions.BrokerMessage {
 	bm := extensions.BrokerMessage{
 		Headers: make(map[string][]byte, len(entity.MessageAttributes)),
 		Payload: []byte(entity.Message),
 	}
 	setHeadersFromSNSAttributes(&bm, entity.MessageAttributes)
 
+	if c.unwrapEnvelopes {
+		unwrapEventBridge(&bm)
+	}
+
 	return bm
 }
 
-func unwrapSNS(bm *extensions.BrokerMessage) bool {
+func unwrapSNS(bm *extensions.BrokerMessage) {
 	var envelope struct {
 		Type              string
 		TopicArn          string
@@ -54,16 +59,14 @@ func unwrapSNS(bm *extensions.BrokerMessage) bool {
 		MessageAttributes map[string]any
 	}
 	if err := json.Unmarshal(bm.Payload, &envelope); err != nil {
-		return false
+		return
 	}
 	if envelope.Type != "Notification" || envelope.TopicArn == "" || envelope.MessageID == "" || envelope.Message == nil {
-		return false
+		return
 	}
 
 	bm.Payload = []byte(*envelope.Message)
 	setHeadersFromSNSAttributes(bm, envelope.MessageAttributes)
-
-	return true
 }
 
 func setHeadersFromSNSAttributes(bm *extensions.BrokerMessage, attributes map[string]any) {

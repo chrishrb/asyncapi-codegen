@@ -1,6 +1,7 @@
 package awslambda
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -85,6 +86,20 @@ func validateDestination(hasClient bool, kind, destination string) error {
 	return nil
 }
 
+// isAWSText reports whether data only has characters that SQS accepts, which are
+// the ones of XML 1.0: https://www.w3.org/TR/REC-xml/#charsets
+func isAWSText(data []byte) bool {
+	return utf8.Valid(data) && !bytes.ContainsFunc(data, func(r rune) bool {
+		switch r {
+		case '\t', '\n', '\r':
+			return false
+		case 0xFFFE, 0xFFFF:
+			return true
+		}
+		return r < ' '
+	})
+}
+
 // SQSPublisher publishes messages to an SQS queue.
 type SQSPublisher struct {
 	client   SQSClient
@@ -102,15 +117,15 @@ func (p *SQSPublisher) validate() error {
 
 // Publish sends the message to the queue, with its headers as message attributes.
 func (p *SQSPublisher) Publish(ctx context.Context, _ string, bm extensions.BrokerMessage) error {
-	if !utf8.Valid(bm.Payload) {
-		return fmt.Errorf("%w: SQS requires text", ErrInvalidPayload)
+	if !isAWSText(bm.Payload) {
+		return fmt.Errorf("%w: SQS requires text without control characters", ErrInvalidPayload)
 	}
 
 	attributes := make(map[string]sqstypes.MessageAttributeValue, len(bm.Headers))
 	for name, value := range bm.Headers {
 		switch {
 		case len(value) == 0: // Rejected by AWS
-		case utf8.Valid(value):
+		case isAWSText(value):
 			attributes[name] = sqstypes.MessageAttributeValue{
 				DataType:    aws.String(attributeTypeString),
 				StringValue: aws.String(string(value)),
@@ -156,7 +171,7 @@ func (p *SNSPublisher) Publish(ctx context.Context, _ string, bm extensions.Brok
 	for name, value := range bm.Headers {
 		switch {
 		case len(value) == 0: // Rejected by AWS
-		case utf8.Valid(value):
+		case isAWSText(value):
 			attributes[name] = snstypes.MessageAttributeValue{
 				DataType:    aws.String(attributeTypeString),
 				StringValue: aws.String(string(value)),

@@ -76,7 +76,7 @@ func TestPublishSQS(t *testing.T) {
 	client := &fakeSQS{}
 	c := newController(t, WithPublisher(SQSQueue(client, queueURL)))
 
-	bm := message("hello", map[string]string{"text": "value", "bin": "\x00\xff", "empty": ""})
+	bm := message("hello", map[string]string{"text": "value", "bin": "\x00\xff", "nul": "\x00\x01", "empty": ""})
 	require.NoError(t, c.Publish(testContext(t), "orders", bm))
 	assert.Equal(t, &sqs.SendMessageInput{
 		QueueUrl:    aws.String(queueURL),
@@ -84,20 +84,31 @@ func TestPublishSQS(t *testing.T) {
 		MessageAttributes: map[string]sqstypes.MessageAttributeValue{
 			"text": {DataType: aws.String("String"), StringValue: aws.String("value")},
 			"bin":  {DataType: aws.String("Binary"), BinaryValue: []byte("\x00\xff")},
+			"nul":  {DataType: aws.String("Binary"), BinaryValue: []byte("\x00\x01")},
 		},
 	}, client.input)
 
 	require.ErrorIs(t, c.Publish(testContext(t), "orders", message("\xff", nil)), ErrInvalidPayload)
+	require.ErrorIs(t, c.Publish(testContext(t), "orders", message("\x00\x01", nil)), ErrInvalidPayload)
 
 	client.err = errAWS
 	require.ErrorIs(t, c.Publish(testContext(t), "orders", bm), errAWS)
+}
+
+func TestIsAWSText(t *testing.T) {
+	for _, text := range []string{"", "hello", "\t\n\r ", "é€😀", "\ufffd"} {
+		assert.True(t, isAWSText([]byte(text)), "%q", text)
+	}
+	for _, text := range []string{"\x00", "a\x08", "\x0b", "\x1f", "\ufffe", "\uffff", "\xff"} {
+		assert.False(t, isAWSText([]byte(text)), "%q", text)
+	}
 }
 
 func TestPublishSNS(t *testing.T) {
 	client := &fakeSNS{}
 	c := newController(t, WithPublisher(SNSTopic(client, topicARN)))
 
-	bm := message("hello", map[string]string{"text": "value", "bin": "\x00\xff", "empty": ""})
+	bm := message("hello", map[string]string{"text": "value", "bin": "\x00\xff", "nul": "\x00\x01", "empty": ""})
 	require.NoError(t, c.Publish(testContext(t), "orders", bm))
 	assert.Equal(t, &sns.PublishInput{
 		TopicArn: aws.String(topicARN),
@@ -105,6 +116,7 @@ func TestPublishSNS(t *testing.T) {
 		MessageAttributes: map[string]snstypes.MessageAttributeValue{
 			"text": {DataType: aws.String("String"), StringValue: aws.String("value")},
 			"bin":  {DataType: aws.String("Binary"), BinaryValue: []byte("\x00\xff")},
+			"nul":  {DataType: aws.String("Binary"), BinaryValue: []byte("\x00\x01")},
 		},
 	}, client.input)
 

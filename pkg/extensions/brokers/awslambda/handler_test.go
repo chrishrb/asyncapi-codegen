@@ -98,6 +98,20 @@ const eventBridgeEnvelope = `{
 	"resources": [], "detail": {"id":"1"}
 }`
 
+var eventBridgeHeaders = map[string]string{
+	"detail-type": "orders-created", "source": "my.service", "id": "1",
+	"account": "123456789012", "time": "2024-01-15T10:30:00Z", "region": "eu-west-1",
+}
+
+func snsEnvelopeOf(t *testing.T, message string) string {
+	t.Helper()
+	envelope, err := json.Marshal(map[string]string{
+		"Type": "Notification", "MessageId": "1", "TopicArn": topicARN, "Message": message,
+	})
+	require.NoError(t, err)
+	return string(envelope)
+}
+
 func TestHandleSQSMessages(t *testing.T) {
 	tests := map[string]struct {
 		body    string
@@ -116,11 +130,10 @@ func TestHandleSQSMessages(t *testing.T) {
 			headers: map[string]string{"text": "value", "bin": "\x00\xff"},
 		},
 		"EventBridge envelope": {
-			body: eventBridgeEnvelope, payload: `{"id":"1"}`,
-			headers: map[string]string{
-				"detail-type": "orders-created", "source": "my.service", "id": "1",
-				"account": "123456789012", "time": "2024-01-15T10:30:00Z", "region": "eu-west-1",
-			},
+			body: eventBridgeEnvelope, payload: `{"id":"1"}`, headers: eventBridgeHeaders,
+		},
+		"EventBridge envelope in an SNS envelope": {
+			body: snsEnvelopeOf(t, eventBridgeEnvelope), payload: `{"id":"1"}`, headers: eventBridgeHeaders,
 		},
 		"SNS envelope kept": {
 			body: snsEnvelope, options: []ControllerOption{WithoutEnvelopeUnwrapping()},
@@ -297,6 +310,30 @@ func TestHandleSNS(t *testing.T) {
 
 	t.Run("no subscription", func(t *testing.T) {
 		require.ErrorIs(t, newController(t).HandleSNS(testContext(t), event), ErrNoSubscription)
+	})
+}
+
+func TestHandleSNSFromEventBridge(t *testing.T) {
+	event := events.SNSEvent{Records: []events.SNSEventRecord{{
+		SNS: events.SNSEntity{TopicArn: topicARN, Message: eventBridgeEnvelope},
+	}}}
+
+	t.Run("unwrapped", func(t *testing.T) {
+		c := newController(t)
+		received := consume(t, c, "orders", ackAll)
+
+		require.NoError(t, c.HandleSNS(testContext(t), event))
+		msg := <-received
+		assert.Equal(t, `{"id":"1"}`, string(msg.Payload))
+		assert.Equal(t, eventBridgeHeaders, headersAsStrings(msg))
+	})
+
+	t.Run("kept", func(t *testing.T) {
+		c := newController(t, WithoutEnvelopeUnwrapping())
+		received := consume(t, c, "orders", ackAll)
+
+		require.NoError(t, c.HandleSNS(testContext(t), event))
+		assert.Equal(t, eventBridgeEnvelope, string((<-received).Payload))
 	})
 }
 

@@ -103,8 +103,9 @@ func WithDeadlineMargin(margin time.Duration) ControllerOption {
 	}
 }
 
-// WithoutEnvelopeUnwrapping keeps the SNS and EventBridge envelopes found in SQS
-// messages, for AsyncAPI documents that describe the envelope itself.
+// WithoutEnvelopeUnwrapping keeps the SNS envelopes found in SQS messages, and
+// the EventBridge envelopes found in SQS and SNS messages, for AsyncAPI documents
+// that describe the envelope itself.
 func WithoutEnvelopeUnwrapping() ControllerOption {
 	return func(controller *Controller) error {
 		controller.unwrapEnvelopes = false
