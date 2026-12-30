@@ -6,6 +6,7 @@ toolchain go1.24.0
 
 require (
 	cloud.google.com/go v0.114.0
+	github.com/aws/aws-lambda-go v1.54.0
 	github.com/fatih/color v1.15.0
 	github.com/ghodss/yaml v1.0.0
 	github.com/go-playground/validator/v10 v10.20.0

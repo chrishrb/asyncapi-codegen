@@ -22,6 +22,7 @@ to the application/user. Just plug your application to your favorite message bro
 * [Supported Brokers](#supported-brokers)
   * [Kafka](#kafka)
   * [NATS](#nats) / [NATS JetStream](#nats-jetstream)
+  * [AWS Lambda](#aws-lambda)
   * [Custom broker](#custom-broker)
 * [CLI options](#cli-options)
 * [Advanced topics](#advanced-topics)
@@ -42,6 +43,7 @@ to the application/user. Just plug your application to your favorite message bro
 * Brokers:
   * Kafka
   * NATS / NATS JetStream
+  * AWS Lambda (invoked by SQS or SNS)
   * Custom
 * Formats:
   * JSON
@@ -261,6 +263,54 @@ Consumer for the user controller can be either created/updated with `WithConsume
 #### Limitations
 
 * the messages will be ack'd from the consumer even though the subscription was not setup (this will be logged)
+
+### AWS Lambda
+
+The `awslambda` controller connects the generated code to Lambda functions that use
+[aws-lambda-go](https://github.com/aws/aws-lambda-go). It supports the following triggers:
+
+* SQS, with `HandleSQS`, including messages that SNS or EventBridge sent to the queue
+* SNS, with `HandleSNS`
+
+Here is an example of a user that receives the messages of the `orders-created` channel
+from an SQS queue of the same name:
+
+```golang
+import (
+  "github.com/aws/aws-lambda-go/lambda"
+  "github.com/lerenn/asyncapi-codegen/pkg/extensions/brokers/awslambda"
+)
+
+// User, in the main function of the Lambda
+broker, _ := awslambda.NewController()
+ctrl, _ := NewUserController(broker)
+_ = ctrl.SubscribeToPublishOrderCreatedOperation(ctx, handleOrderCreated)
+lambda.Start(broker.HandleSQS)
+```
+
+This requires `ReportBatchItemFailures` to be enabled on the event source mapping of the
+Lambda.
+
+> **Warning**: `HandleSQS` reports the messages that failed so that only these are
+> retried. If `ReportBatchItemFailures` is not enabled, AWS ignores this report and
+> **deletes the failed messages from the queue**.
+
+Here are the options that you can use with the AWS Lambda controller:
+
+* `WithChannelMapping`: map queues and topics, by ARN or by name, to channel addresses. By default, the name of the queue or topic is the channel address. When SNS or EventBridge sends to a queue, the queue is the one that counts.
+* `WithDeadlineMargin`: specify how long before the deadline of the Lambda the context of the callbacks expires, in order to have time to report the failures. The default value is `500ms`.
+* `WithoutEnvelopeUnwrapping`: keep the SNS and EventBridge envelopes of the messages received from SQS. By default, the payload is the SNS message or the EventBridge detail.
+* `WithLogger`: specify the logger that will be used by the controller. If not specified, a silent logger is used that won't log anything.
+
+Message headers are received from the message attributes of SQS and SNS.
+
+#### Limitations
+
+* The code must be generated with a version of `asyncapi-codegen` that supports AWS Lambda: with code from an older version, every message fails when the Lambda times out.
+* Callbacks should stop when their context expires, and should be idempotent as AWS can deliver a message more than once.
+* Waiting for a reply (`RequestTo...`, `WaitFor...`) is not supported in a Lambda.
+* Publishing is not supported yet.
+* When receiving from FIFO queues, processing stops at the first failure in order to preserve the order.
 
 ### Custom broker
 

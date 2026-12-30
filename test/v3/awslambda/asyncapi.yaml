@@ -1,0 +1,72 @@
+asyncapi: 3.0.0
+info:
+  title: AWS Lambda
+  version: 1.0.0
+
+channels:
+  orders:
+    address: orders
+    messages:
+      order:
+        payload:
+          type: object
+          required:
+            - id
+          properties:
+            id:
+              type: string
+  events:
+    address: events
+    messages:
+      created:
+        $ref: '#/components/messages/created'
+      deleted:
+        $ref: '#/components/messages/deleted'
+  invoices:
+    address: invoices
+    messages:
+      invoice:
+        payload:
+          type: object
+          required:
+            - orderId
+          properties:
+            orderId:
+              type: string
+
+operations:
+  receiveOrder:
+    action: receive
+    channel:
+      $ref: '#/channels/orders'
+  receiveEvents:
+    action: receive
+    channel:
+      $ref: '#/channels/events'
+  sendInvoice:
+    action: send
+    channel:
+      $ref: '#/channels/invoices'
+
+components:
+  messages:
+    created:
+      payload:
+        type: object
+        required:
+          - event
+        properties:
+          event:
+            type: string
+            enum:
+              - created
+    deleted:
+      payload:
+        type: object
+        required:
+          - event
+        properties:
+          event:
+            type: string
+            enum:
+              - deleted
