@@ -75,53 +75,36 @@ func (bs *brokerSubscription) removeVersionListener(ctx context.Context, vs *ver
 
 func (bs *brokerSubscription) launchListener(ctx context.Context) {
 	go func() {
-		for {
-			// Wait for new messages
-			msg, open := <-bs.subscription.MessagesChannel()
-			if !open {
-				break
-			}
-
-			// Get the version from the message
-			bVersion, exists := msg.Headers[bs.parent.versionHeaderKey]
-			version := string(bVersion)
-
-			// Add default version if none is specified
-			if !exists || version == "" {
-				// If there is a default version activated, then go on with it
-				if bs.parent.defaultVersion != nil {
-					version = *bs.parent.defaultVersion
-				} else {
-					msgCtx := context.WithValue(ctx, extensions.ContextKeyIsBrokerMessage, msg)
-					bs.parent.logger.Error(msgCtx, "no version in the message and no default version")
-					msg.Done()
-					continue
-				}
-			}
-
-			// Lock the versions to avoid conflict
-			bs.versionsMutex.Lock()
-
-			// Get the correct channel based on the version
-			vc, exists := bs.versionsChannels[version]
-			if !exists {
-				bs.versionsMutex.Unlock()
-
-				// Set context
-				msgCtx := context.WithValue(ctx, extensions.ContextKeyIsBrokerMessage, msg)
-				msgCtx = context.WithValue(msgCtx, extensions.ContextKeyIsVersion, version)
-
-				// Log the error
-				bs.parent.logger.Error(msgCtx, fmt.Sprintf("version %q is not registered", version))
-				msg.Done()
-				continue
-			}
-
-			// Unlock the versions
-			bs.versionsMutex.Unlock()
-
-			// Send the message to the correct channel
-			vc.subscription.TransmitReceivedMessage(msg)
+		for msg := range bs.subscription.MessagesChannel() {
+			bs.dispatch(ctx, msg)
 		}
 	}()
+}
+
+func (bs *brokerSubscription) dispatch(ctx context.Context, msg extensions.AcknowledgeableBrokerMessage) {
+	version := string(msg.Headers[bs.parent.versionHeaderKey])
+	if version == "" {
+		if bs.parent.defaultVersion == nil {
+			bs.drop(ctx, msg, "no version in the message and no default version")
+			return
+		}
+		version = *bs.parent.defaultVersion
+	}
+
+	bs.versionsMutex.Lock()
+	vc, exists := bs.versionsChannels[version]
+	bs.versionsMutex.Unlock()
+	if !exists {
+		ctx = context.WithValue(ctx, extensions.ContextKeyIsVersion, version)
+		bs.drop(ctx, msg, fmt.Sprintf("version %q is not registered", version))
+		return
+	}
+
+	vc.subscription.TransmitReceivedMessage(msg)
+}
+
+func (bs *brokerSubscription) drop(ctx context.Context, msg extensions.AcknowledgeableBrokerMessage, reason string) {
+	ctx = context.WithValue(ctx, extensions.ContextKeyIsBrokerMessage, msg)
+	bs.parent.logger.Error(ctx, reason)
+	msg.Done()
 }

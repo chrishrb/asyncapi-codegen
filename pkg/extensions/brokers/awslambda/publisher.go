@@ -100,6 +100,23 @@ func isAWSText(data []byte) bool {
 	})
 }
 
+func messageAttributes[T any](
+	headers map[string][]byte,
+	newAttribute func(dataType string, text *string, binary []byte) T,
+) map[string]T {
+	attributes := make(map[string]T, len(headers))
+	for name, value := range headers {
+		switch {
+		case len(value) == 0: // Rejected by AWS
+		case isAWSText(value):
+			attributes[name] = newAttribute(attributeTypeString, aws.String(string(value)), nil)
+		default:
+			attributes[name] = newAttribute(attributeTypeBinary, nil, value)
+		}
+	}
+	return attributes
+}
+
 // SQSPublisher publishes messages to an SQS queue.
 type SQSPublisher struct {
 	client   SQSClient
@@ -121,22 +138,10 @@ func (p *SQSPublisher) Publish(ctx context.Context, _ string, bm extensions.Brok
 		return fmt.Errorf("%w: SQS requires text without control characters", ErrInvalidPayload)
 	}
 
-	attributes := make(map[string]sqstypes.MessageAttributeValue, len(bm.Headers))
-	for name, value := range bm.Headers {
-		switch {
-		case len(value) == 0: // Rejected by AWS
-		case isAWSText(value):
-			attributes[name] = sqstypes.MessageAttributeValue{
-				DataType:    aws.String(attributeTypeString),
-				StringValue: aws.String(string(value)),
-			}
-		default:
-			attributes[name] = sqstypes.MessageAttributeValue{
-				DataType:    aws.String(attributeTypeBinary),
-				BinaryValue: value,
-			}
-		}
-	}
+	attributes := messageAttributes(bm.Headers,
+		func(dataType string, text *string, binary []byte) sqstypes.MessageAttributeValue {
+			return sqstypes.MessageAttributeValue{DataType: aws.String(dataType), StringValue: text, BinaryValue: binary}
+		})
 
 	_, err := p.client.SendMessage(ctx, &sqs.SendMessageInput{
 		QueueUrl:          aws.String(p.queueURL),
@@ -167,22 +172,10 @@ func (p *SNSPublisher) Publish(ctx context.Context, _ string, bm extensions.Brok
 		return fmt.Errorf("%w: SNS requires text", ErrInvalidPayload)
 	}
 
-	attributes := make(map[string]snstypes.MessageAttributeValue, len(bm.Headers))
-	for name, value := range bm.Headers {
-		switch {
-		case len(value) == 0: // Rejected by AWS
-		case isAWSText(value):
-			attributes[name] = snstypes.MessageAttributeValue{
-				DataType:    aws.String(attributeTypeString),
-				StringValue: aws.String(string(value)),
-			}
-		default:
-			attributes[name] = snstypes.MessageAttributeValue{
-				DataType:    aws.String(attributeTypeBinary),
-				BinaryValue: value,
-			}
-		}
-	}
+	attributes := messageAttributes(bm.Headers,
+		func(dataType string, text *string, binary []byte) snstypes.MessageAttributeValue {
+			return snstypes.MessageAttributeValue{DataType: aws.String(dataType), StringValue: text, BinaryValue: binary}
+		})
 
 	_, err := p.client.Publish(ctx, &sns.PublishInput{
 		TopicArn:          aws.String(p.topicARN),
