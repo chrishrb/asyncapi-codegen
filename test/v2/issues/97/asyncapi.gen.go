@@ -428,12 +428,6 @@ func (c *UserController) listenToV2Issue97ReferencePayloadArrayNextMessage(
 	sub extensions.BrokerChannelSubscription,
 	fn func(ctx context.Context, msg ReferencePayloadArrayMessage) error,
 ) (stop bool, err error) {
-	// Create a context for the received response
-	msgCtx, cancel := context.WithCancel(context.Background())
-	msgCtx = addUserContextValues(msgCtx, path)
-	msgCtx = context.WithValue(msgCtx, extensions.ContextKeyIsDirection, "reception")
-	defer cancel()
-
 	// Wait for next message
 	acknowledgeableBrokerMessage, open := <-sub.MessagesChannel()
 
@@ -442,6 +436,13 @@ func (c *UserController) listenToV2Issue97ReferencePayloadArrayNextMessage(
 	if !open && acknowledgeableBrokerMessage.IsUninitialized() {
 		return true, nil
 	}
+	defer acknowledgeableBrokerMessage.Done()
+
+	// Create a context for the received response
+	msgCtx, cancel := context.WithCancel(acknowledgeableBrokerMessage.Context())
+	msgCtx = addUserContextValues(msgCtx, path)
+	msgCtx = context.WithValue(msgCtx, extensions.ContextKeyIsDirection, "reception")
+	defer cancel()
 
 	// Set broker message to context
 	msgCtx = context.WithValue(msgCtx, extensions.ContextKeyIsBrokerMessage, acknowledgeableBrokerMessage.String())
@@ -553,12 +554,6 @@ func (c *UserController) listenToV2Issue97ReferencePayloadObjectNextMessage(
 	sub extensions.BrokerChannelSubscription,
 	fn func(ctx context.Context, msg ReferencePayloadObjectMessage) error,
 ) (stop bool, err error) {
-	// Create a context for the received response
-	msgCtx, cancel := context.WithCancel(context.Background())
-	msgCtx = addUserContextValues(msgCtx, path)
-	msgCtx = context.WithValue(msgCtx, extensions.ContextKeyIsDirection, "reception")
-	defer cancel()
-
 	// Wait for next message
 	acknowledgeableBrokerMessage, open := <-sub.MessagesChannel()
 
@@ -567,6 +562,13 @@ func (c *UserController) listenToV2Issue97ReferencePayloadObjectNextMessage(
 	if !open && acknowledgeableBrokerMessage.IsUninitialized() {
 		return true, nil
 	}
+	defer acknowledgeableBrokerMessage.Done()
+
+	// Create a context for the received response
+	msgCtx, cancel := context.WithCancel(acknowledgeableBrokerMessage.Context())
+	msgCtx = addUserContextValues(msgCtx, path)
+	msgCtx = context.WithValue(msgCtx, extensions.ContextKeyIsDirection, "reception")
+	defer cancel()
 
 	// Set broker message to context
 	msgCtx = context.WithValue(msgCtx, extensions.ContextKeyIsBrokerMessage, acknowledgeableBrokerMessage.String())
@@ -678,12 +680,6 @@ func (c *UserController) listenToV2Issue97ReferencePayloadStringNextMessage(
 	sub extensions.BrokerChannelSubscription,
 	fn func(ctx context.Context, msg ReferencePayloadStringMessage) error,
 ) (stop bool, err error) {
-	// Create a context for the received response
-	msgCtx, cancel := context.WithCancel(context.Background())
-	msgCtx = addUserContextValues(msgCtx, path)
-	msgCtx = context.WithValue(msgCtx, extensions.ContextKeyIsDirection, "reception")
-	defer cancel()
-
 	// Wait for next message
 	acknowledgeableBrokerMessage, open := <-sub.MessagesChannel()
 
@@ -692,6 +688,13 @@ func (c *UserController) listenToV2Issue97ReferencePayloadStringNextMessage(
 	if !open && acknowledgeableBrokerMessage.IsUninitialized() {
 		return true, nil
 	}
+	defer acknowledgeableBrokerMessage.Done()
+
+	// Create a context for the received response
+	msgCtx, cancel := context.WithCancel(acknowledgeableBrokerMessage.Context())
+	msgCtx = addUserContextValues(msgCtx, path)
+	msgCtx = context.WithValue(msgCtx, extensions.ContextKeyIsDirection, "reception")
+	defer cancel()
 
 	// Set broker message to context
 	msgCtx = context.WithValue(msgCtx, extensions.ContextKeyIsBrokerMessage, acknowledgeableBrokerMessage.String())

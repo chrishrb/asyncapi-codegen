@@ -94,6 +94,7 @@ func (bs *brokerSubscription) launchListener(ctx context.Context) {
 				} else {
 					ctx = context.WithValue(ctx, extensions.ContextKeyIsBrokerMessage, msg)
 					bs.parent.logger.Error(ctx, "no version in the message and no default version")
+					msg.Done()
 					continue
 				}
 			}
@@ -104,12 +105,15 @@ func (bs *brokerSubscription) launchListener(ctx context.Context) {
 			// Get the correct channel based on the version
 			vc, exists := bs.versionsChannels[version]
 			if !exists {
+				bs.versionsMutex.Unlock()
+
 				// Set context
 				ctx = context.WithValue(ctx, extensions.ContextKeyIsBrokerMessage, msg)
 				ctx = context.WithValue(ctx, extensions.ContextKeyIsVersion, version)
 
 				// Log the error
 				bs.parent.logger.Error(ctx, fmt.Sprintf("version %q is not registered", version))
+				msg.Done()
 				continue
 			}
 

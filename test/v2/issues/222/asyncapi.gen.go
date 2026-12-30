@@ -363,12 +363,6 @@ func (c *UserController) listenToV2Issue222TestNextMessage(
 	sub extensions.BrokerChannelSubscription,
 	fn func(ctx context.Context, msg V2Issue222TestMessage) error,
 ) (stop bool, err error) {
-	// Create a context for the received response
-	msgCtx, cancel := context.WithCancel(context.Background())
-	msgCtx = addUserContextValues(msgCtx, path)
-	msgCtx = context.WithValue(msgCtx, extensions.ContextKeyIsDirection, "reception")
-	defer cancel()
-
 	// Wait for next message
 	acknowledgeableBrokerMessage, open := <-sub.MessagesChannel()
 
@@ -377,6 +371,13 @@ func (c *UserController) listenToV2Issue222TestNextMessage(
 	if !open && acknowledgeableBrokerMessage.IsUninitialized() {
 		return true, nil
 	}
+	defer acknowledgeableBrokerMessage.Done()
+
+	// Create a context for the received response
+	msgCtx, cancel := context.WithCancel(acknowledgeableBrokerMessage.Context())
+	msgCtx = addUserContextValues(msgCtx, path)
+	msgCtx = context.WithValue(msgCtx, extensions.ContextKeyIsDirection, "reception")
+	defer cancel()
 
 	// Set broker message to context
 	msgCtx = context.WithValue(msgCtx, extensions.ContextKeyIsBrokerMessage, acknowledgeableBrokerMessage.String())

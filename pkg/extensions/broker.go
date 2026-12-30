@@ -109,6 +109,10 @@ type AcknowledgeableBrokerMessage struct {
 	// pointer so every copy shares the same underlying sync.Once.
 	ackOnce        *sync.Once
 	acknowledgment BrokerAcknowledgment
+
+	// ctx is stored because the message goes through a channel between the
+	// broker and the generated code, which leaves no call to pass it to.
+	ctx context.Context //nolint:containedctx
 }
 
 // NewAcknowledgeableBrokerMessage return a new AcknowledgeableBrokerMessage
@@ -121,6 +125,31 @@ func NewAcknowledgeableBrokerMessage(
 		BrokerMessage:  bm,
 		ackOnce:        &sync.Once{},
 		acknowledgment: acknowledgment,
+	}
+}
+
+// WithContext returns a copy of the message carrying the context in which it
+// should be processed.
+func (bm AcknowledgeableBrokerMessage) WithContext(ctx context.Context) AcknowledgeableBrokerMessage {
+	bm.ctx = ctx
+	return bm
+}
+
+// Context returns the context in which the message should be processed, or
+// context.Background() if the broker did not set any.
+func (bm AcknowledgeableBrokerMessage) Context() context.Context {
+	if bm.ctx == nil {
+		return context.Background()
+	}
+	return bm.ctx
+}
+
+// Done tells the broker that the message will not be processed any further. A
+// message can be done without being acknowledged, e.g. when a middleware
+// swallows the error of the next one.
+func (bm AcknowledgeableBrokerMessage) Done() {
+	if finisher, ok := bm.acknowledgment.(BrokerMessageFinisher); ok {
+		finisher.MessageFinished()
 	}
 }
 
@@ -158,4 +187,10 @@ type BrokerController interface {
 type BrokerAcknowledgment interface {
 	AckMessage()
 	NakMessage()
+}
+
+// BrokerMessageFinisher can be implemented by a BrokerAcknowledgment to know when
+// the processing of a message is over, whether it has been acknowledged or not.
+type BrokerMessageFinisher interface {
+	MessageFinished()
 }

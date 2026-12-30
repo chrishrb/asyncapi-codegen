@@ -10,8 +10,9 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/go-playground/validator/v10"
 	"github.com/lerenn/asyncapi-codegen/pkg/extensions"
+
+	"github.com/go-playground/validator/v10"
 )
 
 // validate is the validator used to discriminate between the several message
@@ -391,12 +392,6 @@ func (c *AppController) listenToReceiveEventsOperationNextMessage(
 	addr string,
 	sub extensions.BrokerChannelSubscription,
 ) (stop bool, err error) {
-	// Create a context for the received response
-	msgCtx, cancel := context.WithCancel(context.Background())
-	msgCtx = addAppContextValues(msgCtx, addr)
-	msgCtx = context.WithValue(msgCtx, extensions.ContextKeyIsDirection, "reception")
-	defer cancel()
-
 	// Wait for next message
 	acknowledgeableBrokerMessage, open := <-sub.MessagesChannel()
 
@@ -405,6 +400,13 @@ func (c *AppController) listenToReceiveEventsOperationNextMessage(
 	if !open && acknowledgeableBrokerMessage.IsUninitialized() {
 		return true, nil
 	}
+	defer acknowledgeableBrokerMessage.Done()
+
+	// Create a context for the received response
+	msgCtx, cancel := context.WithCancel(acknowledgeableBrokerMessage.Context())
+	msgCtx = addAppContextValues(msgCtx, addr)
+	msgCtx = context.WithValue(msgCtx, extensions.ContextKeyIsDirection, "reception")
+	defer cancel()
 
 	// Set broker message to context
 	msgCtx = context.WithValue(msgCtx, extensions.ContextKeyIsBrokerMessage, acknowledgeableBrokerMessage.String())
